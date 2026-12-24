@@ -23,6 +23,16 @@ npm test           # testes automatizados (node:test)
 Status possíveis: `aberto`, `em_andamento`, `aguardando_usuario`, `resolvido`, `fechado`.
 Prioridades: `baixa`, `media`, `alta`, `critica`.
 
+Na listagem, além de `status`, `prioridade` e `solicitante`, dá para combinar:
+
+- `busca=conexao` — procura no título, descrição, solicitante e categoria, sem depender de acento ou caixa;
+- `ordenar=prioridade` (crítica primeiro), `ordenar=recentes` ou `ordenar=antigos`;
+- `limite=20&pagina=2` — paginação (limite máximo de 100); a resposta traz `total`, `pagina`, `limite` e `total_paginas`.
+
+```bash
+curl "http://localhost:3000/chamados?busca=conexao&ordenar=prioridade&limite=10"
+```
+
 ## Exemplo
 
 ```bash

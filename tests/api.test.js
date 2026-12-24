@@ -30,6 +30,34 @@ test("cria, lista, atualiza e remove um chamado", async () => {
   assert.equal(removido.status, 200);
 });
 
+test("busca sem acento, ordena por prioridade e pagina a listagem", async () => {
+  const criados = [];
+  for (const dados of [
+    { titulo: "Trocar mouse da recepção", solicitante: "Ana", prioridade: "baixa", categoria: "hardware" },
+    { titulo: "Sem conexão no financeiro", solicitante: "Maria", prioridade: "critica", categoria: "rede" },
+    { titulo: "Conexão lenta no estoque", solicitante: "Carlos", prioridade: "alta", categoria: "rede" },
+  ]) criados.push((await chamar("POST", "/chamados", dados)).corpo);
+
+  try {
+    const busca = await chamar("GET", "/chamados?busca=conexao&ordenar=prioridade");
+    assert.equal(busca.status, 200);
+    assert.equal(busca.corpo.total, 2);
+    assert.deepEqual(busca.corpo.chamados.map((c) => c.prioridade), ["critica", "alta"]);
+
+    const pagina = await chamar("GET", "/chamados?ordenar=prioridade&limite=2&pagina=2");
+    assert.equal(pagina.corpo.total, 3);
+    assert.equal(pagina.corpo.total_paginas, 2);
+    assert.equal(pagina.corpo.chamados.length, 1);
+    assert.equal(pagina.corpo.chamados[0].prioridade, "baixa");
+
+    assert.equal((await chamar("GET", "/chamados?ordenar=urgencia")).status, 400);
+    assert.equal((await chamar("GET", "/chamados?limite=0")).status, 400);
+    assert.equal((await chamar("GET", "/chamados?limite=101")).status, 400);
+  } finally {
+    for (const chamado of criados) await chamar("DELETE", `/chamados/${chamado.id}`);
+  }
+});
+
 test("rejeita chamado sem título e prioridade inválida", async () => {
   assert.equal((await chamar("POST", "/chamados", { solicitante: "João" })).status, 400);
   assert.equal((await chamar("POST", "/chamados", { titulo: "Teste válido", solicitante: "João", prioridade: "urgentissima" })).status, 400);

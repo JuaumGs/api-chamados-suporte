@@ -7,6 +7,20 @@ const path = require("node:path");
 const ARQUIVO = process.env.CHAMADOS_DB || path.join(__dirname, "chamados.json");
 const STATUS = ["aberto", "em_andamento", "aguardando_usuario", "resolvido", "fechado"];
 const PRIORIDADES = ["baixa", "media", "alta", "critica"];
+const PESO_PRIORIDADE = { critica: 0, alta: 1, media: 2, baixa: 3 };
+const ORDENACOES = ["prioridade", "recentes", "antigos"];
+
+// Busca tolerante a acento e caixa: "conexao" encontra "conexão".
+function normalizar(texto) {
+  return String(texto ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
+function inteiroPositivo(valor, nome, erros) {
+  if (valor === null) return null;
+  const numero = Number(valor);
+  if (!Number.isInteger(numero) || numero < 1) { erros.push(`${nome} deve ser um inteiro positivo`); return null; }
+  return numero;
+}
 
 function carregar() {
   try { return JSON.parse(fs.readFileSync(ARQUIVO, "utf8")); } catch { return []; }
@@ -49,11 +63,42 @@ function criarServidor() {
       const chamados = carregar();
 
       if (req.method === "GET" && partes.length === 1) {
-        let lista = chamados;
+        const erros = [];
+        const ordenar = url.searchParams.get("ordenar");
+        if (ordenar && !ORDENACOES.includes(ordenar)) erros.push(`ordenar deve ser: ${ORDENACOES.join(", ")}`);
+        const pagina = inteiroPositivo(url.searchParams.get("pagina"), "pagina", erros) ?? 1;
+        const limitePedido = inteiroPositivo(url.searchParams.get("limite"), "limite", erros);
+        if (limitePedido !== null && limitePedido > 100) erros.push("limite deve ser no máximo 100");
+        if (erros.length) return responder(res, 400, { erros });
+
+        let lista = [...chamados];
         for (const campo of ["status", "prioridade", "solicitante"]) {
           if (url.searchParams.get(campo)) lista = lista.filter((c) => c[campo] === url.searchParams.get(campo));
         }
-        return responder(res, 200, { total: lista.length, chamados: lista });
+        const busca = normalizar(url.searchParams.get("busca"));
+        if (busca) {
+          lista = lista.filter((c) => [c.titulo, c.descricao, c.solicitante, c.categoria]
+            .some((campo) => normalizar(campo).includes(busca)));
+        }
+        if (ordenar === "prioridade") {
+          lista.sort((a, b) => (PESO_PRIORIDADE[a.prioridade] ?? 99) - (PESO_PRIORIDADE[b.prioridade] ?? 99)
+            || String(a.criado_em).localeCompare(String(b.criado_em)));
+        } else if (ordenar === "recentes") {
+          lista.sort((a, b) => String(b.criado_em).localeCompare(String(a.criado_em)) || b.id - a.id);
+        } else if (ordenar === "antigos") {
+          lista.sort((a, b) => String(a.criado_em).localeCompare(String(b.criado_em)) || a.id - b.id);
+        }
+
+        const total = lista.length;
+        const limite = limitePedido ?? total;
+        const inicio = (pagina - 1) * limite;
+        return responder(res, 200, {
+          total,
+          pagina,
+          limite,
+          total_paginas: limite ? Math.ceil(total / limite) : 0,
+          chamados: limite ? lista.slice(inicio, inicio + limite) : [],
+        });
       }
       if (req.method === "POST" && partes.length === 1) {
         const dados = await lerCorpo(req);
@@ -100,4 +145,4 @@ if (require.main === module) {
   const porta = process.env.PORT || 3000;
   criarServidor().listen(porta, () => console.log(`API de chamados em http://localhost:${porta}`));
 }
-module.exports = { criarServidor, validar, STATUS, PRIORIDADES };
+module.exports = { criarServidor, validar, normalizar, STATUS, PRIORIDADES, ORDENACOES };
