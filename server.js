@@ -1,5 +1,5 @@
 // API REST de chamados de suporte técnico — Node.js puro, sem dependências.
-// Rotas: GET/POST /chamados, GET/PATCH/DELETE /chamados/:id, GET /saude
+// Rotas: GET/POST /chamados, GET/PATCH/DELETE /chamados/:id, GET /saude, GET /estatisticas
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -53,12 +53,40 @@ function validar(dados, parcial = false) {
   return erros;
 }
 
+// Resumo da fila para um painel: totais por status/prioridade/categoria,
+// quantos seguem abertos (não resolvidos/fechados), críticos abertos e o
+// chamado aberto mais antigo — o que um supervisor olha primeiro.
+function estatisticas(chamados) {
+  const contar = (campo, valores) => Object.fromEntries(
+    valores.map((v) => [v, chamados.filter((c) => c[campo] === v).length]));
+  const abertos = chamados.filter((c) => !["resolvido", "fechado"].includes(c.status));
+  const categorias = {};
+  for (const c of chamados) categorias[c.categoria || "geral"] = (categorias[c.categoria || "geral"] || 0) + 1;
+  const maisAntigo = [...abertos].sort((a, b) =>
+    String(a.criado_em).localeCompare(String(b.criado_em)) || a.id - b.id)[0];
+  return {
+    total: chamados.length,
+    abertos: abertos.length,
+    criticos_abertos: abertos.filter((c) => c.prioridade === "critica").length,
+    por_status: contar("status", STATUS),
+    por_prioridade: contar("prioridade", PRIORIDADES),
+    por_categoria: categorias,
+    mais_antigo_aberto: maisAntigo
+      ? { id: maisAntigo.id, titulo: maisAntigo.titulo, prioridade: maisAntigo.prioridade, criado_em: maisAntigo.criado_em }
+      : null,
+  };
+}
+
 function criarServidor() {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     const partes = url.pathname.split("/").filter(Boolean);
     try {
       if (url.pathname === "/saude") return responder(res, 200, { ok: true, servico: "api-chamados-suporte" });
+      if (url.pathname === "/estatisticas") {
+        if (req.method !== "GET") return responder(res, 405, { erro: "método não permitido" });
+        return responder(res, 200, estatisticas(carregar()));
+      }
       if (partes[0] !== "chamados") return responder(res, 404, { erro: "rota não encontrada" });
       const chamados = carregar();
 
@@ -145,4 +173,4 @@ if (require.main === module) {
   const porta = process.env.PORT || 3000;
   criarServidor().listen(porta, () => console.log(`API de chamados em http://localhost:${porta}`));
 }
-module.exports = { criarServidor, validar, normalizar, STATUS, PRIORIDADES, ORDENACOES };
+module.exports = { criarServidor, validar, normalizar, estatisticas, STATUS, PRIORIDADES, ORDENACOES };

@@ -14,6 +14,7 @@ npm test           # testes automatizados (node:test)
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/saude` | Verifica se a API está no ar |
+| GET | `/estatisticas` | Resumo da fila para painel: total, abertos, críticos abertos, por status/prioridade/categoria e chamado aberto mais antigo |
 | GET | `/chamados?status=aberto&prioridade=alta` | Lista com filtros |
 | POST | `/chamados` | Abre um chamado |
 | GET | `/chamados/:id` | Detalha um chamado |

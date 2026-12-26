@@ -58,6 +58,36 @@ test("busca sem acento, ordena por prioridade e pagina a listagem", async () => 
   }
 });
 
+test("estatísticas resumem a fila para o painel", async () => {
+  const criados = [];
+  for (const dados of [
+    { titulo: "Servidor fora do ar", solicitante: "Maria", prioridade: "critica", categoria: "rede" },
+    { titulo: "Trocar toner da impressora", solicitante: "Ana", prioridade: "baixa", categoria: "hardware" },
+    { titulo: "Wi-Fi oscilando no estoque", solicitante: "Carlos", prioridade: "alta", categoria: "rede" },
+  ]) criados.push((await chamar("POST", "/chamados", dados)).corpo);
+
+  try {
+    await chamar("PATCH", `/chamados/${criados[2].id}`, { status: "resolvido" });
+    const stats = await chamar("GET", "/estatisticas");
+    assert.equal(stats.status, 200);
+    assert.equal(stats.corpo.total, 3);
+    assert.equal(stats.corpo.abertos, 2);
+    assert.equal(stats.corpo.criticos_abertos, 1);
+    assert.equal(stats.corpo.por_status.aberto, 2);
+    assert.equal(stats.corpo.por_status.resolvido, 1);
+    assert.equal(stats.corpo.por_prioridade.critica, 1);
+    assert.deepEqual(stats.corpo.por_categoria, { rede: 2, hardware: 1 });
+    assert.equal(stats.corpo.mais_antigo_aberto.id, criados[0].id);
+    assert.equal((await chamar("POST", "/estatisticas", {})).status, 405);
+  } finally {
+    for (const chamado of criados) await chamar("DELETE", `/chamados/${chamado.id}`);
+  }
+
+  const vazia = await chamar("GET", "/estatisticas");
+  assert.equal(vazia.corpo.total, 0);
+  assert.equal(vazia.corpo.mais_antigo_aberto, null);
+});
+
 test("rejeita chamado sem título e prioridade inválida", async () => {
   assert.equal((await chamar("POST", "/chamados", { solicitante: "João" })).status, 400);
   assert.equal((await chamar("POST", "/chamados", { titulo: "Teste válido", solicitante: "João", prioridade: "urgentissima" })).status, 400);
