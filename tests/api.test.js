@@ -88,6 +88,44 @@ test("estatísticas resumem a fila para o painel", async () => {
   assert.equal(vazia.corpo.mais_antigo_aberto, null);
 });
 
+test("prazo de SLA por prioridade, filtro de vencidos e contagem nas estatísticas", async () => {
+  const criado = await chamar("POST", "/chamados", { titulo: "Servidor de arquivos fora do ar", solicitante: "Maria", prioridade: "critica", categoria: "rede" });
+  assert.equal(criado.status, 201);
+  assert.equal(criado.corpo.sla_vencido, false);
+  // Crítica: 4h corridas a partir da abertura.
+  assert.equal(new Date(criado.corpo.prazo_sla) - new Date(criado.corpo.criado_em), 4 * 3600e3);
+
+  // Baixar a prioridade recalcula o prazo (baixa: 72h), sem aceitar prazo manual.
+  const rebaixado = await chamar("PATCH", `/chamados/${criado.corpo.id}`, { prioridade: "baixa", prazo_sla: "2000-01-01T00:00:00.000Z" });
+  assert.equal(new Date(rebaixado.corpo.prazo_sla) - new Date(rebaixado.corpo.criado_em), 72 * 3600e3);
+  await chamar("DELETE", `/chamados/${criado.corpo.id}`);
+
+  // Fila antiga gravada direto no arquivo: um aberto vencido, um resolvido
+  // antigo (não conta como vencido) e um aberto dentro do prazo, sem
+  // prazo_sla gravado (prazo calculado na leitura).
+  const horasAtras = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  fs.writeFileSync(process.env.CHAMADOS_DB, JSON.stringify([
+    { id: 1, titulo: "Crítico esquecido", solicitante: "Ana", categoria: "rede", prioridade: "critica", status: "aberto", criado_em: horasAtras(48), atualizado_em: horasAtras(48) },
+    { id: 2, titulo: "Resolvido antigo", solicitante: "Ana", categoria: "rede", prioridade: "critica", status: "resolvido", criado_em: horasAtras(48), atualizado_em: horasAtras(47) },
+    { id: 3, titulo: "Baixa recente", solicitante: "Carlos", categoria: "hardware", prioridade: "baixa", status: "aberto", criado_em: horasAtras(1), atualizado_em: horasAtras(1) },
+  ]));
+  try {
+    const vencidos = await chamar("GET", "/chamados?vencidos=true");
+    assert.equal(vencidos.corpo.total, 1);
+    assert.equal(vencidos.corpo.chamados[0].id, 1);
+    assert.equal(vencidos.corpo.chamados[0].sla_vencido, true);
+
+    const noPrazo = await chamar("GET", "/chamados?vencidos=false&ordenar=antigos");
+    assert.deepEqual(noPrazo.corpo.chamados.map((c) => c.id), [2, 3]);
+    assert.ok(noPrazo.corpo.chamados[1].prazo_sla);
+
+    assert.equal((await chamar("GET", "/chamados?vencidos=talvez")).status, 400);
+    assert.equal((await chamar("GET", "/estatisticas")).corpo.sla_vencidos, 1);
+  } finally {
+    fs.writeFileSync(process.env.CHAMADOS_DB, "[]");
+  }
+});
+
 test("rejeita chamado sem título e prioridade inválida", async () => {
   assert.equal((await chamar("POST", "/chamados", { solicitante: "João" })).status, 400);
   assert.equal((await chamar("POST", "/chamados", { titulo: "Teste válido", solicitante: "João", prioridade: "urgentissima" })).status, 400);

@@ -9,6 +9,8 @@ const STATUS = ["aberto", "em_andamento", "aguardando_usuario", "resolvido", "fe
 const PRIORIDADES = ["baixa", "media", "alta", "critica"];
 const PESO_PRIORIDADE = { critica: 0, alta: 1, media: 2, baixa: 3 };
 const ORDENACOES = ["prioridade", "recentes", "antigos"];
+// Prazo de atendimento (SLA) em horas corridas, por prioridade.
+const SLA_HORAS = { critica: 4, alta: 8, media: 24, baixa: 72 };
 
 // Busca tolerante a acento e caixa: "conexao" encontra "conexão".
 function normalizar(texto) {
@@ -20,6 +22,24 @@ function inteiroPositivo(valor, nome, erros) {
   const numero = Number(valor);
   if (!Number.isInteger(numero) || numero < 1) { erros.push(`${nome} deve ser um inteiro positivo`); return null; }
   return numero;
+}
+
+// Prazo do SLA a partir da abertura; chamado antigo, sem prazo gravado,
+// ganha o prazo calculado na leitura em vez de ficar sem vencimento.
+function prazoSla(criadoEm, prioridade) {
+  const base = new Date(criadoEm).getTime();
+  if (Number.isNaN(base)) return null;
+  return new Date(base + (SLA_HORAS[prioridade] ?? SLA_HORAS.media) * 3600e3).toISOString();
+}
+
+function comSla(chamado, agora = new Date()) {
+  const prazo = chamado.prazo_sla || prazoSla(chamado.criado_em, chamado.prioridade);
+  const aberto = !["resolvido", "fechado"].includes(chamado.status);
+  return {
+    ...chamado,
+    prazo_sla: prazo,
+    sla_vencido: Boolean(aberto && prazo && agora.getTime() > new Date(prazo).getTime()),
+  };
 }
 
 function carregar() {
@@ -68,6 +88,7 @@ function estatisticas(chamados) {
     total: chamados.length,
     abertos: abertos.length,
     criticos_abertos: abertos.filter((c) => c.prioridade === "critica").length,
+    sla_vencidos: abertos.filter((c) => comSla(c).sla_vencido).length,
     por_status: contar("status", STATUS),
     por_prioridade: contar("prioridade", PRIORIDADES),
     por_categoria: categorias,
@@ -97,6 +118,8 @@ function criarServidor() {
         const pagina = inteiroPositivo(url.searchParams.get("pagina"), "pagina", erros) ?? 1;
         const limitePedido = inteiroPositivo(url.searchParams.get("limite"), "limite", erros);
         if (limitePedido !== null && limitePedido > 100) erros.push("limite deve ser no máximo 100");
+        const vencidos = url.searchParams.get("vencidos");
+        if (vencidos !== null && !["true", "false"].includes(vencidos)) erros.push("vencidos deve ser true ou false");
         if (erros.length) return responder(res, 400, { erros });
 
         let lista = [...chamados];
@@ -108,6 +131,7 @@ function criarServidor() {
           lista = lista.filter((c) => [c.titulo, c.descricao, c.solicitante, c.categoria]
             .some((campo) => normalizar(campo).includes(busca)));
         }
+        if (vencidos !== null) lista = lista.filter((c) => comSla(c).sla_vencido === (vencidos === "true"));
         if (ordenar === "prioridade") {
           lista.sort((a, b) => (PESO_PRIORIDADE[a.prioridade] ?? 99) - (PESO_PRIORIDADE[b.prioridade] ?? 99)
             || String(a.criado_em).localeCompare(String(b.criado_em)));
@@ -125,7 +149,7 @@ function criarServidor() {
           pagina,
           limite,
           total_paginas: limite ? Math.ceil(total / limite) : 0,
-          chamados: limite ? lista.slice(inicio, inicio + limite) : [],
+          chamados: limite ? lista.slice(inicio, inicio + limite).map((c) => comSla(c)) : [],
         });
       }
       if (req.method === "POST" && partes.length === 1) {
@@ -143,20 +167,25 @@ function criarServidor() {
           status: "aberto",
           criado_em: agora, atualizado_em: agora,
         };
+        chamado.prazo_sla = prazoSla(chamado.criado_em, chamado.prioridade);
         chamados.push(chamado); salvar(chamados);
-        return responder(res, 201, chamado);
+        return responder(res, 201, comSla(chamado));
       }
       const id = Number(partes[1]);
       const indice = chamados.findIndex((c) => c.id === id);
       if (indice === -1) return responder(res, 404, { erro: "chamado não encontrado" });
-      if (req.method === "GET") return responder(res, 200, chamados[indice]);
+      if (req.method === "GET") return responder(res, 200, comSla(chamados[indice]));
       if (req.method === "PATCH") {
         const dados = await lerCorpo(req);
         const erros = validar(dados, true);
         if (erros.length) return responder(res, 400, { erros });
         Object.assign(chamados[indice], dados, { id, atualizado_em: new Date().toISOString() });
+        // O prazo é derivado da abertura + prioridade: recalcular aqui impede
+        // prazo manual no corpo e acompanha uma troca de prioridade.
+        delete chamados[indice].sla_vencido;
+        chamados[indice].prazo_sla = prazoSla(chamados[indice].criado_em, chamados[indice].prioridade);
         salvar(chamados);
-        return responder(res, 200, chamados[indice]);
+        return responder(res, 200, comSla(chamados[indice]));
       }
       if (req.method === "DELETE") {
         const [removido] = chamados.splice(indice, 1); salvar(chamados);
@@ -173,4 +202,4 @@ if (require.main === module) {
   const porta = process.env.PORT || 3000;
   criarServidor().listen(porta, () => console.log(`API de chamados em http://localhost:${porta}`));
 }
-module.exports = { criarServidor, validar, normalizar, estatisticas, STATUS, PRIORIDADES, ORDENACOES };
+module.exports = { criarServidor, validar, normalizar, estatisticas, prazoSla, comSla, STATUS, PRIORIDADES, ORDENACOES, SLA_HORAS };

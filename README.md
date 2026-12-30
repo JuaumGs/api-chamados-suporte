@@ -14,7 +14,7 @@ npm test           # testes automatizados (node:test)
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/saude` | Verifica se a API está no ar |
-| GET | `/estatisticas` | Resumo da fila para painel: total, abertos, críticos abertos, por status/prioridade/categoria e chamado aberto mais antigo |
+| GET | `/estatisticas` | Resumo da fila para painel: total, abertos, críticos abertos, SLA vencidos, por status/prioridade/categoria e chamado aberto mais antigo |
 | GET | `/chamados?status=aberto&prioridade=alta` | Lista com filtros |
 | POST | `/chamados` | Abre um chamado |
 | GET | `/chamados/:id` | Detalha um chamado |
@@ -28,7 +28,12 @@ Na listagem, além de `status`, `prioridade` e `solicitante`, dá para combinar:
 
 - `busca=conexao` — procura no título, descrição, solicitante e categoria, sem depender de acento ou caixa;
 - `ordenar=prioridade` (crítica primeiro), `ordenar=recentes` ou `ordenar=antigos`;
-- `limite=20&pagina=2` — paginação (limite máximo de 100); a resposta traz `total`, `pagina`, `limite` e `total_paginas`.
+- `limite=20&pagina=2` — paginação (limite máximo de 100); a resposta traz `total`, `pagina`, `limite` e `total_paginas`;
+- `vencidos=true` (ou `false`) — só chamados com o SLA vencido (ou dentro do prazo).
+
+## SLA
+
+Cada chamado nasce com `prazo_sla` calculado da abertura conforme a prioridade, em horas corridas: **crítica 4h, alta 8h, média 24h, baixa 72h**. Trocar a prioridade no `PATCH` recalcula o prazo a partir da abertura. As respostas trazem `sla_vencido` (verdadeiro só para chamado ainda aberto depois do prazo — resolvido/fechado nunca conta como vencido), e `/estatisticas` resume quantos estão vencidos em `sla_vencidos`.
 
 ```bash
 curl "http://localhost:3000/chamados?busca=conexao&ordenar=prioridade&limite=10"
